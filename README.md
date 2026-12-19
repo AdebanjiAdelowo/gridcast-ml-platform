@@ -39,13 +39,12 @@ The forecasting logic comes from my research repo
 | MLflow tracking + Model Registry (local SQLite store), alias `@candidate` | `train.py`, `pyfunc.py` | test: the registered pyfunc and the exported bundle give identical forecasts |
 | FastAPI `POST /predict`, `GET /health`, Prometheus `GET /metrics` | `serve/app.py` | API tests + container smoke test |
 | Multi-stage Dockerfile: non-root, healthcheck, no MLflow in the runtime | `Dockerfile` | `docker build` + `curl` against the running container |
-| K8s Deployment, Service, HPA (+ SA, PDB) with kustomize, kind overlay | `k8s/` | `kubectl kustomize` + `kubeconform -strict` (6/6 valid) |
+| K8s Deployment, Service, HPA (+ SA, PDB) with kustomize, kind overlay | `k8s/` | `kubeconform -strict` (6/6 valid); deployed on kind v0.33.0: 2/2 pods Ready, `/health` + `/predict` via the Service, HPA reading CPU via metrics-server |
 | Terraform for GCP: Artifact Registry, GCS bucket, GKE Autopilot, optional Vertex AI endpoint, service accounts, Workload Identity | `infra/terraform/` | `terraform fmt -check` + `terraform validate` |
 | GitHub Actions: lint, tests, image build + smoke test, Terraform validate, manifest check | `.github/workflows/ci.yml` | written but **not yet run on GitHub** (no remote has been pushed) |
 | 23 offline, CPU-only, seeded pytest tests | `tests/` | `uv run pytest` (~15 s) |
 
-**Not yet verified:** deploying to a kind cluster (`kind` is not installed on the development machine),
-`terraform plan` or `apply` (no GCP credentials are used by design), and the CI workflow running on GitHub.
+**Not yet verified:** an HPA scale-up under load, `terraform plan` or `apply` (no GCP credentials are used by design), and the CI workflow running on GitHub.
 
 ### Example backtest (synthetic data, so a smoke test of the pipeline and not a result)
 
@@ -77,7 +76,8 @@ The response holds `origin`, `model_name`, `model_version` and 24 `forecasts` (`
 ### Local Kubernetes (kind)
 
 ```bash
-make image kind-up kind-load kind-deploy kind-smoke   # needs kind installed
+make kind-install                                      # kind into .tools/bin (git-ignored)
+make image kind-up kind-load kind-deploy kind-smoke   # uses .tools/kubeconfig, never ~/.kube/config
 make kind-down
 ```
 

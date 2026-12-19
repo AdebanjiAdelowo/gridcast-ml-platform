@@ -1,10 +1,14 @@
 IMAGE ?= gridcast-serving:local
 CLUSTER ?= gridcast
+# Prefer a project-local kind binary (.tools/bin, git-ignored) over a global install.
+KIND ?= $(if $(wildcard .tools/bin/kind),.tools/bin/kind,kind)
+# Project-local kubeconfig: kind never touches ~/.kube/config or the global kubectl context.
+export KUBECONFIG := $(CURDIR)/.tools/kubeconfig
 export GRIDCAST_JOBS ?= 2
 export MLFLOW_DISABLE_AGENT_HINT ?= 1
 
 .PHONY: install lint test train export serve mlflow-ui image run-image tf-validate k8s-render \
-        kind-up kind-load kind-deploy kind-smoke kind-down
+        kind-install kind-up kind-load kind-deploy kind-smoke kind-down
 
 install:
 	uv sync --all-extras
@@ -42,16 +46,23 @@ tf-validate:
 k8s-render:
 	kubectl kustomize k8s/overlays/kind
 
-# --- local Kubernetes on kind (needs `kind` installed: https://kind.sigs.k8s.io) ---
+# --- local Kubernetes on kind (`make kind-install` or a kind on PATH) ---
+KIND_VERSION ?= v0.33.0
+kind-install:
+	mkdir -p .tools/bin
+	curl -fsSLo .tools/bin/kind https://github.com/kubernetes-sigs/kind/releases/download/$(KIND_VERSION)/kind-$$(uname -s | tr A-Z a-z)-$$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
+	chmod +x .tools/bin/kind
+	.tools/bin/kind version
+
 kind-up:
-	kind create cluster --config k8s/kind-config.yaml
+	$(KIND) create cluster --config k8s/kind-config.yaml --kubeconfig $(KUBECONFIG)
 	@# HPA needs metrics-server; kind's kubelet uses self-signed certs
 	kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
 	kubectl -n kube-system patch deployment metrics-server --type=json \
 	  -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
 
 kind-load:
-	kind load docker-image $(IMAGE) --name $(CLUSTER)
+	$(KIND) load docker-image $(IMAGE) --name $(CLUSTER)
 
 kind-deploy:
 	kubectl apply -k k8s/overlays/kind
@@ -62,4 +73,4 @@ kind-smoke:
 	  PF=$$!; sleep 3; curl -fs localhost:8080/health; echo; kill $$PF
 
 kind-down:
-	kind delete cluster --name $(CLUSTER)
+	$(KIND) delete cluster --name $(CLUSTER) --kubeconfig $(KUBECONFIG)
