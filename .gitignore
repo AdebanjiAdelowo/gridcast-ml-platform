@@ -1,0 +1,36 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+
+# Data, models and experiment tracking: never in git
+data/
+model/
+artifacts/
+mlruns/
+mlartifacts/
+mlflow.db
+*.parquet
+*.joblib
+*.pkl
+
+# Terraform state and secrets
+infra/terraform/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+
+# Credentials
+.env
+*.json.key
+*-sa-key.json
+
+# OS
+.DS_Store

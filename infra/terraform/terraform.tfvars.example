@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (git-ignored) and fill in. Nothing here is applied by CI.
+project_id             = "my-gcp-project"
+region                 = "europe-west1"
+environment            = "dev"
+enable_gke             = true
+enable_vertex_endpoint = false
+deletion_protection    = true
