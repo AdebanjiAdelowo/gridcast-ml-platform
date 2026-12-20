@@ -1,0 +1,30 @@
+# GKE Autopilot (created by infra/terraform). CD replaces the image tag with the git SHA:
+#   kustomize edit set image gridcast-serving=<region>-docker.pkg.dev/<project>/gridcast-images/gridcast-serving:<sha>
+# Prediction logs go to stdout -> Cloud Logging (BigQuery sink) instead of a shared volume, and
+# retraining runs as a Vertex AI pipeline, so the kind-only mlops component is not included.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: gridcast
+resources:
+  - ../../base
+  - podmonitoring.yaml
+images:
+  - name: gridcast-serving
+    newName: europe-west1-docker.pkg.dev/PROJECT_ID/gridcast-images/gridcast-serving
+    newTag: latest
+patches:
+  - target:
+      kind: ServiceAccount
+      name: gridcast-serving
+    patch: |-
+      - op: add
+        path: /metadata/annotations
+        value:
+          iam.gke.io/gcp-service-account: gridcast-serving@PROJECT_ID.iam.gserviceaccount.com
+  - target:
+      kind: Deployment
+      name: gridcast-serving
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: Always

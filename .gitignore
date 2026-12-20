@@ -37,3 +37,9 @@ crash.log
 
 # Project-local tools (kind binary, kubeconfig)
 .tools/
+
+# MLOps runtime outputs
+prediction_logs/
+reports/
+pipeline_runs/
+local_outputs/

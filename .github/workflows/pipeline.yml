@@ -1,0 +1,63 @@
+name: training-pipeline
+
+# Compile the Kubeflow pipeline on every change; on schedule or by hand, submit it to
+# Vertex AI Pipelines (skipped until the GCP repository variables are set, see cd.yml).
+
+on:
+  pull_request:
+    paths: ["src/**", "pipelines/**", "pyproject.toml", "uv.lock"]
+  schedule:
+    - cron: "0 4 * * 1" # weekly retrain; the champion/challenger step decides promotion
+  workflow_dispatch:
+    inputs:
+      params:
+        description: JSON pipeline parameters
+        default: "{}"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --extra pipeline
+      - name: Compile and check the committed spec is current
+        run: |
+          uv run gridcast-platform pipeline compile --output /tmp/training_pipeline.yaml
+          diff <(grep -v 'sdkVersion' pipelines/training_pipeline.yaml) <(grep -v 'sdkVersion' /tmp/training_pipeline.yaml)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: training-pipeline
+          path: /tmp/training_pipeline.yaml
+
+  submit-vertex:
+    needs: compile
+    if: ${{ github.event_name != 'pull_request' && vars.GCP_PROJECT_ID != '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen --extra pipeline
+      - uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }}
+      - name: Compile with the Artifact Registry image and submit
+        env:
+          IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/gridcast-images/gridcast-pipeline:${{ github.sha }}
+          # passed via env, never interpolated into the script (prevents shell injection)
+          PARAMS: ${{ github.event.inputs.params || '{}' }}
+        run: |
+          uv run gridcast-platform pipeline compile --image "$IMAGE" --output /tmp/vertex_pipeline.yaml
+          uv run --with google-cloud-aiplatform gridcast-platform pipeline submit-vertex \
+            --template /tmp/vertex_pipeline.yaml \
+            --project ${{ vars.GCP_PROJECT_ID }} --region ${{ vars.GCP_REGION }} \
+            --pipeline-root gs://${{ vars.GCP_PROJECT_ID }}-gridcast-artifacts/pipeline-root \
+            --service-account gridcast-pipeline@${{ vars.GCP_PROJECT_ID }}.iam.gserviceaccount.com \
+            --params "$PARAMS"

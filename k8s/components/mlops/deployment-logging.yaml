@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gridcast-serving
+spec:
+  template:
+    spec:
+      containers:
+        - name: server
+          env:
+            - name: PREDICTION_LOG_DIR
+              value: /data/prediction_logs
+          volumeMounts:
+            - name: mlops-data
+              mountPath: /data
+      volumes:
+        - name: mlops-data
+          persistentVolumeClaim:
+            claimName: gridcast-mlops-data

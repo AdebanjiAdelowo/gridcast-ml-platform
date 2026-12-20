@@ -57,3 +57,13 @@ def test_metrics_exposes_prometheus_series(client, demand):
 def test_app_fails_fast_without_model(tmp_path):
     with pytest.raises(FileNotFoundError), TestClient(create_app(model_dir=str(tmp_path / "missing"))):
         pass
+
+
+def test_predictions_are_logged_for_monitoring(fitted, demand, tmp_path):
+    from gridcast_platform.monitoring.prediction_log import read_log
+
+    with TestClient(create_app(model=fitted, log_dir=str(tmp_path))) as c:
+        assert c.post("/predict", json=payload(demand)).status_code == 200
+    features, forecasts = read_log(tmp_path)
+    assert len(features) == 1 and len(forecasts) == 24
+    assert features.iloc[0]["model_version"] == "test"

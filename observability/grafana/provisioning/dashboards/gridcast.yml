@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: gridcast
+    folder: GridCast
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,0 +1,13 @@
+# Google Cloud Managed Service for Prometheus scrapes /metrics (CRD installed on Autopilot).
+apiVersion: monitoring.googleapis.com/v1
+kind: PodMonitoring
+metadata:
+  name: gridcast-serving
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gridcast-serving
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s

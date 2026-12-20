@@ -1,11 +1,17 @@
 # Local kind cluster: image is side-loaded with `kind load docker-image`, so never pulled.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+namespace: gridcast
 resources:
   - ../../base
+components:
+  - ../../components/mlops
 images:
   - name: gridcast-serving
     newName: gridcast-serving
+    newTag: local
+  - name: gridcast-pipeline
+    newName: gridcast-pipeline
     newTag: local
 patches:
   - target:

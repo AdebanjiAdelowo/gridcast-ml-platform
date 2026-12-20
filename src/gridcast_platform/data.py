@@ -18,8 +18,21 @@ import pandas as pd
 from gridcast_platform.features import LOCAL_TZ, holiday_dates
 
 
-def synthetic_demand(start: str = "2023-01-01", days: int = 365 * 2, seed: int = 0) -> pd.DataFrame:
-    """Return a frame indexed by UTC hour-ending timestamps with a ``demand`` column in MW."""
+def synthetic_demand(
+    start: str = "2023-01-01",
+    days: int = 365 * 2,
+    seed: int = 0,
+    drift_start: str | None = None,
+    drift_factor: float = 0.0,
+) -> pd.DataFrame:
+    """Return a frame indexed by UTC hour-ending timestamps with a ``demand`` column in MW.
+
+    ``drift_start``/``drift_factor`` inject a concept-drift scenario used by the
+    monitoring and retraining demo: from ``drift_start`` a flat baseload of
+    ``drift_factor`` times the base level ramps in over 7 days (think large data
+    centres connecting to the grid). It raises the level and flattens the
+    normalised daily shape, so a model trained before it is biased afterwards.
+    """
     if days < 14:
         raise ValueError("Need at least 14 days of synthetic history")
     rng = np.random.default_rng(seed)
@@ -54,6 +67,10 @@ def synthetic_demand(start: str = "2023-01-01", days: int = 365 * 2, seed: int =
         noise[i] = 0.9 * noise[i - 1] + eps[i]
 
     demand = base * (1 + daily_shape + weekend + cooling + heating + holiday + noise)
+    if drift_start is not None and drift_factor:
+        hours_in = (index - pd.Timestamp(drift_start, tz="UTC")) / pd.Timedelta(hours=1)
+        ramp = np.clip(hours_in.to_numpy() / (24 * 7), 0, 1)
+        demand = demand + drift_factor * base * ramp
     return pd.DataFrame({"demand": demand.round(1), "temp": temp.round(2)}, index=index).rename_axis(
         "timestamp"
     )
@@ -67,3 +84,35 @@ def load_csv(path: str) -> pd.DataFrame:
     if df.index.has_duplicates:
         raise ValueError("Duplicate timestamps")
     return df.asfreq("h")
+
+
+def quality_report(df: pd.DataFrame, max_missing_share: float = 0.01, max_hourly_jump: float = 0.35) -> dict:
+    """Data checks run before training. ``ok`` is False if any blocking check fails."""
+    y = df["demand"]
+    gaps = int((df.index[1:] - df.index[:-1] != pd.Timedelta(hours=1)).sum())
+    missing = float(y.isna().mean())
+    nonpositive = int((y <= 0).sum())
+    jumps = int((y.pct_change(fill_method=None).abs() > max_hourly_jump).sum())
+    checks = {
+        "rows": len(df),
+        "start": str(df.index[0]),
+        "end": str(df.index[-1]),
+        "timestamp_gaps": gaps,
+        "missing_share": missing,
+        "nonpositive_values": nonpositive,
+        "hourly_jumps_over_limit": jumps,
+    }
+    problems = []
+    if gaps:
+        problems.append(f"{gaps} timestamp gaps")
+    if missing > max_missing_share:
+        problems.append(f"missing share {missing:.3f} > {max_missing_share}")
+    if nonpositive:
+        problems.append(f"{nonpositive} non-positive demand values")
+    if jumps:
+        problems.append(f"{jumps} hour-to-hour jumps above {max_hourly_jump:.0%}")
+    if len(df) < 24 * 60:
+        problems.append("fewer than 60 days of data")
+    checks["problems"] = problems
+    checks["ok"] = not problems
+    return checks

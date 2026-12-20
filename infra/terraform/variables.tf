@@ -60,3 +60,27 @@ variable "vertex_endpoint_id" {
     error_message = "vertex_endpoint_id must be 1-10 digits without a leading zero."
   }
 }
+
+variable "github_repository" {
+  description = "owner/name of the GitHub repo allowed to deploy through Workload Identity Federation."
+  type        = string
+  default     = "AdebanjiAdelowo/gridcast-ml-platform"
+}
+
+variable "enable_mlflow_server" {
+  description = "Run the MLflow tracking server on Cloud Run with a Cloud SQL Postgres backend."
+  type        = bool
+  default     = false
+}
+
+variable "mlflow_image" {
+  description = "Image for the MLflow server: the pipeline image pushed to Artifact Registry."
+  type        = string
+  default     = ""
+}
+
+variable "mlflow_db_tier" {
+  description = "Cloud SQL machine tier for the MLflow backend store."
+  type        = string
+  default     = "db-f1-micro"
+}

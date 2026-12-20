@@ -1,0 +1,64 @@
+# Local MLOps stack: serving + Prometheus + Pushgateway + MLflow tracking server (+ optional Grafana).
+#   docker compose up -d --build                      serving, prometheus, pushgateway, mlflow
+#   docker compose --profile grafana up -d            + Grafana on :3000 (dashboard provisioned)
+#   docker compose run --rm monitor                   drift job: log -> Evidently -> Pushgateway
+#   docker compose run --rm retrain                   retrain against the MLflow server
+services:
+  serving:
+    build: { context: ., target: runtime }
+    image: gridcast-serving:local
+    ports: ["8000:8000"]
+    environment:
+      PREDICTION_LOG_DIR: /data/prediction_logs
+    volumes: ["mlops-data:/data"]
+
+  mlflow:
+    build: { context: ., target: pipeline }
+    image: gridcast-pipeline:local
+    entrypoint: ["mlflow"]
+    command: ["server", "--host", "0.0.0.0", "--port", "5000",
+              "--backend-store-uri", "sqlite:////mlflow/mlflow.db",
+              "--artifacts-destination", "/mlflow/artifacts", "--allowed-hosts", "*"]
+    ports: ["5001:5000"] # host 5000 is often taken by macOS AirPlay
+    volumes: ["mlflow-data:/mlflow"]
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports: ["9090:9090"]
+    volumes:
+      - ./observability/prometheus:/etc/prometheus:ro
+    depends_on: [serving, pushgateway]
+
+  pushgateway:
+    image: prom/pushgateway:v1.11.1
+    ports: ["9091:9091"]
+
+  grafana:
+    profiles: ["grafana"]
+    image: grafana/grafana:12.1.0
+    ports: ["3000:3000"]
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]
+
+  monitor:
+    profiles: ["jobs"]
+    image: gridcast-pipeline:local
+    command: ["monitor", "--model-dir", "/app/model", "--log-dir", "/data/prediction_logs",
+              "--out-dir", "/data/reports", "--no-actuals", "--pushgateway", "pushgateway:9091"]
+    volumes: ["mlops-data:/data"]
+    depends_on: [pushgateway]
+
+  retrain:
+    profiles: ["jobs"]
+    image: gridcast-pipeline:local
+    command: ["retrain", "--tracking-uri", "http://mlflow:5000", "--days", "730", "--n-estimators", "200"]
+    depends_on: [mlflow]
+
+volumes:
+  mlops-data:
+  mlflow-data:

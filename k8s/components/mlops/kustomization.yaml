@@ -1,0 +1,11 @@
+# Closed-loop MLOps add-on: prediction logging, daily drift monitoring, weekly retraining.
+# Single-node storage (ReadWriteOnce) suits kind. On GKE the log goes to Cloud Logging/BigQuery
+# and retraining runs as a Vertex AI pipeline instead (see README).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - pvc.yaml
+  - cronjob-drift.yaml
+  - cronjob-retrain.yaml
+patches:
+  - path: deployment-logging.yaml

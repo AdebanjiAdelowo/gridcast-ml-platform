@@ -1,0 +1,567 @@
+# PIPELINE DEFINITION
+# Name: gridcast-training
+# Description: Train, gate, register and champion/challenger the 24h forecaster
+# Inputs:
+#    days: int [Default: 730.0]
+#    drift_factor: float [Default: 0.0]
+#    drift_start: str [Default: '']
+#    eval_days: int [Default: 14.0]
+#    experiment: str [Default: 'gridcast-demand-24h']
+#    holdout_days: int [Default: 28.0]
+#    min_improvement: float [Default: 0.0]
+#    min_skill: float [Default: 0.0]
+#    model_name: str [Default: 'gridcast-demand-24h']
+#    n_estimators: int [Default: 300.0]
+#    seed: int [Default: 0.0]
+#    source: str [Default: 'synthetic']
+#    tracking_uri: str [Default: 'sqlite:///mlflow.db']
+components:
+  comp-condition-1:
+    dag:
+      tasks:
+        register-and-promote:
+          cachingOptions:
+            enableCache: true
+          componentRef:
+            name: comp-register-and-promote
+          inputs:
+            artifacts:
+              data:
+                componentInputArtifact: pipelinechannel--ingest-data
+              metrics:
+                componentInputArtifact: pipelinechannel--evaluate-metrics
+              model:
+                componentInputArtifact: pipelinechannel--train-model
+            parameters:
+              eval_days:
+                componentInputParameter: pipelinechannel--eval_days
+              experiment:
+                componentInputParameter: pipelinechannel--experiment
+              holdout_days:
+                componentInputParameter: pipelinechannel--holdout_days
+              min_improvement:
+                componentInputParameter: pipelinechannel--min_improvement
+              model_name:
+                componentInputParameter: pipelinechannel--model_name
+              n_estimators:
+                componentInputParameter: pipelinechannel--n_estimators
+              seed:
+                componentInputParameter: pipelinechannel--seed
+              tracking_uri:
+                componentInputParameter: pipelinechannel--tracking_uri
+          taskInfo:
+            name: register-and-promote
+    inputDefinitions:
+      artifacts:
+        pipelinechannel--evaluate-metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        pipelinechannel--ingest-data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        pipelinechannel--train-model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+      parameters:
+        pipelinechannel--eval_days:
+          parameterType: NUMBER_INTEGER
+        pipelinechannel--evaluate-Output:
+          parameterType: BOOLEAN
+        pipelinechannel--experiment:
+          parameterType: STRING
+        pipelinechannel--holdout_days:
+          parameterType: NUMBER_INTEGER
+        pipelinechannel--min_improvement:
+          parameterType: NUMBER_DOUBLE
+        pipelinechannel--model_name:
+          parameterType: STRING
+        pipelinechannel--n_estimators:
+          parameterType: NUMBER_INTEGER
+        pipelinechannel--seed:
+          parameterType: NUMBER_INTEGER
+        pipelinechannel--tracking_uri:
+          parameterType: STRING
+  comp-evaluate:
+    executorLabel: exec-evaluate
+    inputDefinitions:
+      artifacts:
+        data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+      parameters:
+        eval_days:
+          parameterType: NUMBER_INTEGER
+        holdout_days:
+          parameterType: NUMBER_INTEGER
+        min_skill:
+          parameterType: NUMBER_DOUBLE
+    outputDefinitions:
+      artifacts:
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+      parameters:
+        Output:
+          parameterType: BOOLEAN
+  comp-ingest:
+    executorLabel: exec-ingest
+    inputDefinitions:
+      parameters:
+        days:
+          parameterType: NUMBER_INTEGER
+        drift_factor:
+          parameterType: NUMBER_DOUBLE
+        drift_start:
+          parameterType: STRING
+        seed:
+          parameterType: NUMBER_INTEGER
+        source:
+          parameterType: STRING
+    outputDefinitions:
+      artifacts:
+        data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+  comp-register-and-promote:
+    executorLabel: exec-register-and-promote
+    inputDefinitions:
+      artifacts:
+        data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+        metrics:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+      parameters:
+        eval_days:
+          parameterType: NUMBER_INTEGER
+        experiment:
+          parameterType: STRING
+        holdout_days:
+          parameterType: NUMBER_INTEGER
+        min_improvement:
+          parameterType: NUMBER_DOUBLE
+        model_name:
+          parameterType: STRING
+        n_estimators:
+          parameterType: NUMBER_INTEGER
+        seed:
+          parameterType: NUMBER_INTEGER
+        tracking_uri:
+          parameterType: STRING
+    outputDefinitions:
+      parameters:
+        Output:
+          parameterType: STRING
+  comp-train:
+    executorLabel: exec-train
+    inputDefinitions:
+      artifacts:
+        data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+      parameters:
+        eval_days:
+          parameterType: NUMBER_INTEGER
+        holdout_days:
+          parameterType: NUMBER_INTEGER
+        n_estimators:
+          parameterType: NUMBER_INTEGER
+        seed:
+          parameterType: NUMBER_INTEGER
+    outputDefinitions:
+      artifacts:
+        model:
+          artifactType:
+            schemaTitle: system.Model
+            schemaVersion: 0.0.1
+  comp-validate-data:
+    executorLabel: exec-validate-data
+    inputDefinitions:
+      artifacts:
+        data:
+          artifactType:
+            schemaTitle: system.Dataset
+            schemaVersion: 0.0.1
+    outputDefinitions:
+      artifacts:
+        report:
+          artifactType:
+            schemaTitle: system.Metrics
+            schemaVersion: 0.0.1
+deploymentSpec:
+  executors:
+    exec-evaluate:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - evaluate
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef evaluate(\n    data: Input[Dataset],\n    model: Input[Model],\n\
+          \    holdout_days: int,\n    eval_days: int,\n    min_skill: float,\n  \
+          \  metrics: Output[Metrics],\n) -> bool:\n    \"\"\"Backtest against seasonal\
+          \ naive; returns whether the model passes the gate.\"\"\"\n    import pandas\
+          \ as pd\n\n    from gridcast_platform.data import load_csv\n    from gridcast_platform.model\
+          \ import DirectForecaster\n    from gridcast_platform.train import evaluate\
+          \ as backtest\n    from gridcast_platform.train import split\n\n    df =\
+          \ load_csv(data.path)\n    df = df[df.index <= df.index[-1] - pd.Timedelta(days=eval_days)]\n\
+          \    _, origins = split(df, holdout_days)\n    result = backtest(DirectForecaster.load(model.path),\
+          \ df, origins)\n    for k, v in result.items():\n        metrics.log_metric(k,\
+          \ float(v))\n    passed = bool(result[\"skill_vs_naive\"] > min_skill)\n\
+          \    metrics.log_metric(\"gate_passed\", float(passed))\n    return passed\n\
+          \n"
+        image: gridcast-pipeline:local
+    exec-ingest:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - ingest
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef ingest(source: str, days: int, seed: int, drift_start: str, drift_factor:\
+          \ float, data: Output[Dataset]):\n    from gridcast_platform.data import\
+          \ load_csv, synthetic_demand\n\n    if source == \"synthetic\":\n      \
+          \  df = synthetic_demand(\n            days=days, seed=seed, drift_start=drift_start\
+          \ or None, drift_factor=drift_factor\n        )\n    else:\n        df =\
+          \ load_csv(source)\n    df.to_csv(data.path)\n    data.metadata.update(\n\
+          \        {\"rows\": len(df), \"start\": str(df.index[0]), \"end\": str(df.index[-1]),\
+          \ \"source\": source}\n    )\n\n"
+        image: gridcast-pipeline:local
+    exec-register-and-promote:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - register_and_promote
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef register_and_promote(\n    data: Input[Dataset],\n    model:\
+          \ Input[Model],\n    metrics: Input[Metrics],\n    holdout_days: int,\n\
+          \    eval_days: int,\n    n_estimators: int,\n    seed: int,\n    tracking_uri:\
+          \ str,\n    experiment: str,\n    model_name: str,\n    min_improvement:\
+          \ float,\n) -> str:\n    import json\n\n    from gridcast_platform.data\
+          \ import load_csv\n    from gridcast_platform.model import DirectForecaster,\
+          \ LGBMParams\n    from gridcast_platform.retrain import promote_if_better\n\
+          \    from gridcast_platform.train import log_and_register\n\n    forecaster\
+          \ = DirectForecaster.load(model.path)\n    scores = {\n        k: float(v)\
+          \ for k, v in metrics.metadata.items() if isinstance(v, (int, float)) and\
+          \ k != \"gate_passed\"\n    }\n    forecaster.metadata.update({\"metrics\"\
+          : scores, \"model_name\": model_name, \"data_source\": \"kfp-pipeline\"\
+          })\n    run_id, version = log_and_register(\n        forecaster,\n     \
+          \   scores,\n        LGBMParams(n_estimators=n_estimators, seed=seed),\n\
+          \        holdout_days,\n        tracking_uri,\n        experiment,\n   \
+          \     model_name,\n        True,\n        \"kfp-pipeline\",\n    )\n   \
+          \ promo = promote_if_better(\n        model_name, version, load_csv(data.path),\
+          \ eval_days, tracking_uri, min_improvement\n    )\n    return json.dumps({\"\
+          run_id\": run_id, \"version\": version, **promo.to_dict()})\n\n"
+        image: gridcast-pipeline:local
+    exec-train:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - train
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef train(\n    data: Input[Dataset],\n    holdout_days: int,\n \
+          \   eval_days: int,\n    n_estimators: int,\n    seed: int,\n    model:\
+          \ Output[Model],\n):\n    import pandas as pd\n\n    from gridcast_platform.data\
+          \ import load_csv\n    from gridcast_platform.model import LGBMParams\n\
+          \    from gridcast_platform.train import fit, split\n\n    df = load_csv(data.path)\n\
+          \    df = df[df.index <= df.index[-1] - pd.Timedelta(days=eval_days)]  #\
+          \ champion/challenger window held out\n    train_df, _ = split(df, holdout_days)\n\
+          \    forecaster = fit(train_df, LGBMParams(n_estimators=n_estimators, seed=seed))\n\
+          \    forecaster.save(model.path)\n    model.metadata.update({\"framework\"\
+          : \"lightgbm\", \"train_end\": forecaster.metadata[\"train_end\"]})\n\n"
+        image: gridcast-pipeline:local
+        resources:
+          cpuLimit: 4.0
+          memoryLimit: 8.0
+          resourceCpuLimit: '4'
+          resourceMemoryLimit: 8G
+    exec-validate-data:
+      container:
+        args:
+        - --executor_input
+        - '{{$}}'
+        - --function_to_execute
+        - validate_data
+        command:
+        - sh
+        - -ec
+        - 'program_path=$(mktemp -d)
+
+
+          printf "%s" "$0" > "$program_path/ephemeral_component.py"
+
+          _KFP_RUNTIME=true python3 -m kfp.dsl.executor_main                         --component_module_path                         "$program_path/ephemeral_component.py"                         "$@"
+
+          '
+        - "\nimport kfp\nfrom kfp import dsl\nfrom kfp.dsl import *\nfrom typing import\
+          \ *\n\ndef validate_data(data: Input[Dataset], report: Output[Metrics]):\n\
+          \    from gridcast_platform.data import load_csv, quality_report\n\n   \
+          \ checks = quality_report(load_csv(data.path))\n    for key in (\"rows\"\
+          , \"timestamp_gaps\", \"missing_share\", \"nonpositive_values\", \"hourly_jumps_over_limit\"\
+          ):\n        report.log_metric(key, float(checks[key]))\n    if not checks[\"\
+          ok\"]:\n        raise ValueError(f\"Data validation failed: {checks['problems']}\"\
+          )\n\n"
+        image: gridcast-pipeline:local
+pipelineInfo:
+  description: Train, gate, register and champion/challenger the 24h forecaster
+  name: gridcast-training
+root:
+  dag:
+    tasks:
+      condition-1:
+        componentRef:
+          name: comp-condition-1
+        dependentTasks:
+        - evaluate
+        - ingest
+        - train
+        inputs:
+          artifacts:
+            pipelinechannel--evaluate-metrics:
+              taskOutputArtifact:
+                outputArtifactKey: metrics
+                producerTask: evaluate
+            pipelinechannel--ingest-data:
+              taskOutputArtifact:
+                outputArtifactKey: data
+                producerTask: ingest
+            pipelinechannel--train-model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train
+          parameters:
+            pipelinechannel--eval_days:
+              componentInputParameter: eval_days
+            pipelinechannel--evaluate-Output:
+              taskOutputParameter:
+                outputParameterKey: Output
+                producerTask: evaluate
+            pipelinechannel--experiment:
+              componentInputParameter: experiment
+            pipelinechannel--holdout_days:
+              componentInputParameter: holdout_days
+            pipelinechannel--min_improvement:
+              componentInputParameter: min_improvement
+            pipelinechannel--model_name:
+              componentInputParameter: model_name
+            pipelinechannel--n_estimators:
+              componentInputParameter: n_estimators
+            pipelinechannel--seed:
+              componentInputParameter: seed
+            pipelinechannel--tracking_uri:
+              componentInputParameter: tracking_uri
+        taskInfo:
+          name: beats-seasonal-naive
+        triggerPolicy:
+          condition: inputs.parameter_values['pipelinechannel--evaluate-Output'] ==
+            true
+      evaluate:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-evaluate
+        dependentTasks:
+        - ingest
+        - train
+        inputs:
+          artifacts:
+            data:
+              taskOutputArtifact:
+                outputArtifactKey: data
+                producerTask: ingest
+            model:
+              taskOutputArtifact:
+                outputArtifactKey: model
+                producerTask: train
+          parameters:
+            eval_days:
+              componentInputParameter: eval_days
+            holdout_days:
+              componentInputParameter: holdout_days
+            min_skill:
+              componentInputParameter: min_skill
+        taskInfo:
+          name: evaluate
+      ingest:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-ingest
+        inputs:
+          parameters:
+            days:
+              componentInputParameter: days
+            drift_factor:
+              componentInputParameter: drift_factor
+            drift_start:
+              componentInputParameter: drift_start
+            seed:
+              componentInputParameter: seed
+            source:
+              componentInputParameter: source
+        taskInfo:
+          name: ingest
+      train:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-train
+        dependentTasks:
+        - ingest
+        - validate-data
+        inputs:
+          artifacts:
+            data:
+              taskOutputArtifact:
+                outputArtifactKey: data
+                producerTask: ingest
+          parameters:
+            eval_days:
+              componentInputParameter: eval_days
+            holdout_days:
+              componentInputParameter: holdout_days
+            n_estimators:
+              componentInputParameter: n_estimators
+            seed:
+              componentInputParameter: seed
+        taskInfo:
+          name: train
+      validate-data:
+        cachingOptions:
+          enableCache: true
+        componentRef:
+          name: comp-validate-data
+        dependentTasks:
+        - ingest
+        inputs:
+          artifacts:
+            data:
+              taskOutputArtifact:
+                outputArtifactKey: data
+                producerTask: ingest
+        taskInfo:
+          name: validate-data
+  inputDefinitions:
+    parameters:
+      days:
+        defaultValue: 730.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      drift_factor:
+        defaultValue: 0.0
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      drift_start:
+        defaultValue: ''
+        isOptional: true
+        parameterType: STRING
+      eval_days:
+        defaultValue: 14.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      experiment:
+        defaultValue: gridcast-demand-24h
+        isOptional: true
+        parameterType: STRING
+      holdout_days:
+        defaultValue: 28.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      min_improvement:
+        defaultValue: 0.0
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      min_skill:
+        defaultValue: 0.0
+        isOptional: true
+        parameterType: NUMBER_DOUBLE
+      model_name:
+        defaultValue: gridcast-demand-24h
+        isOptional: true
+        parameterType: STRING
+      n_estimators:
+        defaultValue: 300.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      seed:
+        defaultValue: 0.0
+        isOptional: true
+        parameterType: NUMBER_INTEGER
+      source:
+        defaultValue: synthetic
+        isOptional: true
+        parameterType: STRING
+      tracking_uri:
+        defaultValue: sqlite:///mlflow.db
+        isOptional: true
+        parameterType: STRING
+schemaVersion: 2.1.0
+sdkVersion: kfp-2.18.3

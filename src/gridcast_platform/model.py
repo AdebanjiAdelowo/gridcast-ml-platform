@@ -32,12 +32,16 @@ class LGBMParams:
     colsample_bytree: float = 0.8
     reg_lambda: float = 1.0
     seed: int = 0
+    # Exponential sample weights: a row this many days older than the newest weighs half as much.
+    # None = uniform. Lets a retrain after drift lean on recent behaviour.
+    recency_halflife_days: float | None = None
     # shared machine: never take every core
     n_jobs: int = field(default_factory=lambda: int(os.environ.get("GRIDCAST_JOBS", "2")))
 
     def lgbm_kwargs(self) -> dict:
         p = asdict(self)
         seed = p.pop("seed")
+        p.pop("recency_halflife_days")
         return dict(p, random_state=seed, deterministic=True, force_row_wise=True, verbose=-1)
 
 
@@ -48,6 +52,7 @@ class DirectForecaster:
         self.models: dict[int, lgb.LGBMRegressor] = {}
         self.feature_names: list[str] = []
         self.metadata: dict = {}
+        self.reference: pd.DataFrame | None = None  # monitoring reference profile
 
     def fit(self, df: pd.DataFrame) -> DirectForecaster:
         for h in self.horizons:
@@ -56,12 +61,19 @@ class DirectForecaster:
             if ok.sum() < 100:
                 raise ValueError(f"Too few complete training rows for h={h}: {int(ok.sum())}")
             model = lgb.LGBMRegressor(objective="l2", **self.params.lgbm_kwargs())
-            model.fit(X[ok], y[ok], categorical_feature=CATEGORICAL)
+            model.fit(X[ok], y[ok], sample_weight=self._weights(X.index[ok]), categorical_feature=CATEGORICAL)
             self.models[h] = model
             self.feature_names = list(X.columns)
         self.metadata["train_start"] = str(df.index[0])
         self.metadata["train_end"] = str(df.index[-1])
         return self
+
+    def _weights(self, index: pd.DatetimeIndex) -> np.ndarray | None:
+        half = self.params.recency_halflife_days
+        if not half:
+            return None
+        age_days = (index[-1] - index) / pd.Timedelta(days=1)
+        return np.power(0.5, np.asarray(age_days, dtype=float) / half)
 
     def predict_frame(self, df: pd.DataFrame, origins: pd.DatetimeIndex | None = None) -> pd.DataFrame:
         """Forecasts for many origins at once (for backtests). Long format."""
@@ -100,6 +112,7 @@ class DirectForecaster:
                 "models": self.models,
                 "feature_names": self.feature_names,
                 "metadata": self.metadata,
+                "reference": self.reference,
             },
             path / BUNDLE_FILE,
         )
@@ -113,6 +126,7 @@ class DirectForecaster:
         bundle = joblib.load(path)
         f = cls(bundle["params"], bundle["horizons"])
         f.models, f.feature_names, f.metadata = bundle["models"], bundle["feature_names"], bundle["metadata"]
+        f.reference = bundle.get("reference")
         return f
 
 

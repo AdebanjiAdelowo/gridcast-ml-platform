@@ -24,3 +24,17 @@ output "pipeline_service_account" {
 output "vertex_endpoint_id" {
   value = var.enable_vertex_endpoint ? google_vertex_ai_endpoint.forecaster[0].id : null
 }
+
+output "github_wif_provider" {
+  description = "Set as the GCP_WIF_PROVIDER repository variable for the CD workflows."
+  value       = google_iam_workload_identity_pool_provider.github.name
+}
+
+output "deployer_service_account" {
+  description = "Set as the GCP_DEPLOYER_SA repository variable."
+  value       = google_service_account.deployer.email
+}
+
+output "mlflow_url" {
+  value = var.enable_mlflow_server ? google_cloud_run_v2_service.mlflow[0].uri : null
+}

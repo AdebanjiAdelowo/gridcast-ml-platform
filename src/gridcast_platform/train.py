@@ -1,13 +1,13 @@
-"""Training pipeline: split, fit, evaluate against a baseline, log to MLflow, gate, register.
+"""Training steps: split, fit, evaluate against a baseline, log to MLflow, gate, register.
 
-Each function is a step that a Kubeflow / Vertex AI pipeline component can wrap
-in phase 2 (see README). Locally everything runs in-process.
+Each function is one step. ``run_training`` chains them in-process; the Kubeflow
+pipeline in ``gridcast_platform.pipeline`` runs the same functions as separate
+components with artifacts passed between them.
 """
 
 from __future__ import annotations
 
 import json
-import shutil
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -20,6 +20,14 @@ from gridcast_platform.model import BUNDLE_FILE, DirectForecaster, LGBMParams, s
 DEFAULT_TRACKING_URI = "sqlite:///mlflow.db"
 DEFAULT_EXPERIMENT = "gridcast-demand-24h"
 DEFAULT_MODEL_NAME = "gridcast-demand-24h"
+PIP_REQUIREMENTS = [
+    "lightgbm>=4.3",
+    "scikit-learn>=1.4",
+    "pandas>=2.2,<3",
+    "numpy>=1.26",
+    "holidays>=0.50",
+    "joblib>=1.4",
+]
 
 
 @dataclass
@@ -45,6 +53,14 @@ def split(df: pd.DataFrame, holdout_days: int) -> tuple[pd.DataFrame, pd.Datetim
     if len(train) < MIN_HISTORY + 24 * 7 or len(origins) == 0:
         raise ValueError("Not enough data for the requested holdout")
     return train, origins
+
+
+def fit(train: pd.DataFrame, params: LGBMParams, horizons: list[int] | None = None) -> DirectForecaster:
+    from gridcast_platform.monitoring.features import build_reference
+
+    model = DirectForecaster(params, horizons or HORIZONS).fit(train)
+    model.reference = build_reference(model, train)
+    return model
 
 
 def evaluate(model: DirectForecaster, df: pd.DataFrame, origins: pd.DatetimeIndex) -> dict[str, float]:
@@ -81,14 +97,14 @@ def run_training(
 ) -> TrainResult:
     params = params or LGBMParams()
     train, origins = split(df, holdout_days)
-    model = DirectForecaster(params, horizons or HORIZONS).fit(train)
+    model = fit(train, params, horizons)
     metrics = evaluate(model, df, origins)
     passed = metrics["skill_vs_naive"] > min_skill
     model.metadata.update({"metrics": metrics, "data_source": data_source, "model_name": model_name})
 
     run_id = version = None
     if use_mlflow:
-        run_id, version = _log_and_register(
+        run_id, version = log_and_register(
             model, metrics, params, holdout_days, tracking_uri, experiment, model_name, passed, data_source
         )
     model.metadata["model_version"] = version or "unregistered"
@@ -98,15 +114,33 @@ def run_training(
     return TrainResult(run_id, passed, metrics, version is not None, version, export_dir if passed else None)
 
 
-def _log_and_register(
+def ensure_experiment(tracking_uri: str, experiment: str) -> None:
+    """Create the experiment with an absolute artifact root next to a local SQLite store.
+
+    Without this MLflow uses ``./mlruns`` relative to the current directory, which
+    differs between pipeline component subprocesses, CronJobs and the CLI.
+    """
+    import mlflow
+
+    mlflow.set_tracking_uri(tracking_uri)
+    client = mlflow.MlflowClient(tracking_uri)
+    if client.get_experiment_by_name(experiment) is None:
+        location = None
+        if tracking_uri.startswith("sqlite:///"):
+            db = Path(tracking_uri.removeprefix("sqlite:///")).resolve()
+            location = (db.parent / "mlartifacts").as_uri()
+        client.create_experiment(experiment, artifact_location=location)
+    mlflow.set_experiment(experiment)
+
+
+def log_and_register(
     model, metrics, params, holdout_days, tracking_uri, experiment, model_name, passed, data_source
 ):
     import mlflow
 
     from gridcast_platform.pyfunc import GridcastPyfunc, example_input
 
-    mlflow.set_tracking_uri(tracking_uri)
-    mlflow.set_experiment(experiment)
+    ensure_experiment(tracking_uri, experiment)
     with mlflow.start_run() as run, tempfile.TemporaryDirectory() as tmp:
         mlflow.log_params(
             {
@@ -122,6 +156,8 @@ def _log_and_register(
             {"gate": "passed" if passed else "rejected", "train_end": model.metadata["train_end"]}
         )
         mlflow.log_dict(model.metadata, "metadata.json")
+        if model.reference is not None:
+            mlflow.log_text(model.reference.to_csv(), "monitoring/reference.csv")
         if not passed:
             return run.info.run_id, None
         model.save(tmp)
@@ -131,33 +167,45 @@ def _log_and_register(
             artifacts={"bundle": str(Path(tmp) / BUNDLE_FILE)},
             input_example=example_input(),
             registered_model_name=model_name,
-            pip_requirements=[
-                "lightgbm>=4.3",
-                "scikit-learn>=1.4",
-                "pandas>=2.2",
-                "numpy>=1.26",
-                "holidays>=0.50",
-                "joblib>=1.4",
-            ],
+            pip_requirements=PIP_REQUIREMENTS,
             code_paths=[str(Path(__file__).parent)],
         )
         version = str(info.registered_model_version) if info.registered_model_version else None
         if version:
-            mlflow.MlflowClient().set_registered_model_alias(model_name, "candidate", version)
+            mlflow.MlflowClient(tracking_uri).set_registered_model_alias(model_name, "candidate", version)
         return run.info.run_id, version
 
 
+def resolve_version(model_uri: str, tracking_uri: str) -> str | None:
+    """``models:/name@alias`` or ``models:/name/3`` -> ``"3"``."""
+    import mlflow
+
+    if not model_uri.startswith("models:/"):
+        return None
+    ref = model_uri.removeprefix("models:/")
+    client = mlflow.MlflowClient(tracking_uri)
+    if "@" in ref:
+        name, alias = ref.split("@", 1)
+        return str(client.get_model_version_by_alias(name, alias).version)
+    return ref.split("/", 1)[1] if "/" in ref else None
+
+
 def export_registered(model_uri: str, export_dir: str, tracking_uri: str = DEFAULT_TRACKING_URI) -> Path:
-    """Copy the raw forecaster bundle of a registered MLflow model into a serving directory."""
+    """Copy a registered model's forecaster bundle into a serving directory, stamped with its version."""
     import mlflow
 
     mlflow.set_tracking_uri(tracking_uri)
-    local = Path(mlflow.artifacts.download_artifacts(artifact_uri=model_uri))
-    bundles = list(local.rglob(BUNDLE_FILE))
-    if not bundles:
-        raise FileNotFoundError(f"No {BUNDLE_FILE} in {model_uri}")
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Path(mlflow.artifacts.download_artifacts(artifact_uri=model_uri, dst_path=tmp))
+        bundles = list(local.rglob(BUNDLE_FILE))
+        if not bundles:
+            raise FileNotFoundError(f"No {BUNDLE_FILE} in {model_uri}")
+        model = DirectForecaster.load(bundles[0])
+    version = resolve_version(model_uri, tracking_uri)
+    model.metadata["model_version"] = version or model.metadata.get("model_version", "unknown")
     out = Path(export_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(bundles[0], out / BUNDLE_FILE)
-    (out / "SOURCE.json").write_text(json.dumps({"model_uri": model_uri}))
+    model.save(out)
+    if model.reference is not None:
+        model.reference.to_csv(out / "reference.csv")
+    (out / "SOURCE.json").write_text(json.dumps({"model_uri": model_uri, "model_version": version}))
     return out

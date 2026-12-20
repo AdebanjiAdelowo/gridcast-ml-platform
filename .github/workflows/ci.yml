@@ -47,6 +47,14 @@ jobs:
           tags: gridcast-serving:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Build pipeline / ops image (not pushed)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: pipeline
+          push: false
+          tags: gridcast-pipeline:ci
+          cache-from: type=gha
       - name: Smoke test container
         run: |
           docker run -d --name smoke -p 8000:8000 gridcast-serving:ci
@@ -70,6 +78,11 @@ jobs:
           terraform validate
       - name: Kubernetes manifests (kustomize render + kubeconform schema check)
         run: |
-          kubectl kustomize k8s/overlays/kind > rendered.yaml
+          kubectl kustomize k8s/overlays/kind > kind.yaml
+          kubectl kustomize k8s/overlays/gke > gke.yaml
           docker run --rm -v "$PWD:/w" ghcr.io/yannh/kubeconform:v0.8.0 \
-            -strict -summary -kubernetes-version 1.33.0 /w/rendered.yaml
+            -strict -summary -kubernetes-version 1.33.0 -skip PodMonitoring /w/kind.yaml /w/gke.yaml
+      - name: Prometheus config and alert rules
+        run: |
+          docker run --rm --entrypoint promtool -v "$PWD/observability/prometheus:/etc/prometheus" \
+            prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml

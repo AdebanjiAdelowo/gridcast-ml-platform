@@ -8,7 +8,7 @@ license = { text = "MIT" }
 authors = [{ name = "Adebanji Adelowo" }]
 dependencies = [
     "numpy>=1.26",
-    "pandas>=2.2",
+    "pandas>=2.2,<3",  # evidently 0.7.x imports pandas internals removed in 3.0
     "lightgbm>=4.3",
     "scikit-learn>=1.4",  # required by lightgbm.sklearn
     "holidays>=0.50",
@@ -17,7 +17,11 @@ dependencies = [
 
 [project.optional-dependencies]
 # Training, evaluation and the MLflow model registry.
-train = ["mlflow>=2.16"]
+train = ["mlflow>=2.16", "psycopg2-binary>=2.9"]  # psycopg2: Cloud SQL Postgres backend for the MLflow server
+# Kubeflow Pipelines v2 SDK: compile the training pipeline for Vertex AI Pipelines / KFP.
+pipeline = ["kfp>=2.7"]
+# Drift monitoring.
+monitor = ["evidently>=0.7"]
 # The serving image installs only this extra: no MLflow at serving time.
 serve = [
     "fastapi>=0.115",
@@ -56,5 +60,6 @@ select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]  # do not depend on the editable-install .pth (iCloud marks it hidden)
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning", "ignore::FutureWarning"]

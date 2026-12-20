@@ -1,8 +1,10 @@
 # syntax=docker/dockerfile:1.7
-# Multi-stage image for the GridCast 24h demand forecaster.
-#   trainer : trains a model on deterministic synthetic data so the image is self-contained
-#             (in phase 2 this stage is replaced by pulling a registered model from GCS / MLflow)
-#   runtime : FastAPI + LightGBM only (no MLflow), non-root, port 8000
+# Multi-stage images for the GridCast 24h demand forecaster.
+#   trainer  : trains a model on deterministic synthetic data so both images are self-contained
+#              (a CD run can replace /model with `gridcast-platform export` of the @champion)
+#   pipeline : `--target pipeline` -> ops image: MLflow, Evidently, KFP. Used by the Kubeflow /
+#              Vertex AI components, the drift and retrain CronJobs and the MLflow server
+#   runtime  : default target -> serving: FastAPI + LightGBM only (no MLflow), non-root, port 8000
 ARG PYTHON_VERSION=3.12
 
 FROM python:${PYTHON_VERSION}-slim AS base
@@ -23,6 +25,24 @@ ARG TRAIN_SEED=0
 RUN GRIDCAST_JOBS=2 .venv/bin/gridcast-platform train --no-mlflow --days ${TRAIN_DAYS} \
     --seed ${TRAIN_SEED} --export-dir /model
 
+FROM base AS pipeline
+COPY pyproject.toml uv.lock README.md ./
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --extra train --extra monitor \
+    --extra pipeline --extra serve --no-install-project
+COPY src ./src
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --extra train --extra monitor \
+    --extra pipeline --extra serve --no-editable && rm -rf src
+COPY --from=trainer /model /app/model
+# /data and /mlflow are owned by the app user so fresh named volumes inherit that ownership
+RUN useradd --uid 10001 --create-home --shell /usr/sbin/nologin app \
+    && mkdir -p /data /mlflow && chown app /data /mlflow
+USER 10001
+WORKDIR /data
+ENV PATH="/app/.venv/bin:${PATH}" GRIDCAST_JOBS=2 MLFLOW_DISABLE_AGENT_HINT=1 \
+    MLFLOW_ENABLE_ARTIFACTS_PROGRESS_BAR=false
+ENTRYPOINT ["gridcast-platform"]
+CMD ["--help"]
+
 FROM base AS runtime
 COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --extra serve --no-install-project
@@ -30,7 +50,7 @@ COPY src ./src
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --extra serve --no-editable \
     && rm -rf src
 COPY --from=trainer /model /app/model
-RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
+RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app && mkdir -p /data && chown app /data
 USER 10001
 ENV PATH="/app/.venv/bin:${PATH}" MODEL_DIR=/app/model GRIDCAST_JOBS=1
 EXPOSE 8000

@@ -23,6 +23,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from gridcast_platform.features import MIN_HISTORY
 from gridcast_platform.model import DirectForecaster
+from gridcast_platform.monitoring.features import monitoring_row
+from gridcast_platform.monitoring.prediction_log import PredictionLogger
 
 log = logging.getLogger("gridcast.serve")
 
@@ -47,6 +49,7 @@ INPUT_LAST_MW = Histogram(
 )
 MODEL_INFO = Gauge("gridcast_model_info", "Loaded model", ["model_name", "model_version", "train_end"])
 MODEL_LOADED = Gauge("gridcast_model_loaded", "1 if a model is loaded")
+LOG_FAILURES = Counter("gridcast_prediction_log_failures_total", "Predictions that could not be logged")
 
 
 class PredictRequest(BaseModel):
@@ -93,7 +96,11 @@ def load_model(model_dir: str) -> DirectForecaster:
     return model
 
 
-def create_app(model: DirectForecaster | None = None, model_dir: str | None = None) -> FastAPI:
+def create_app(
+    model: DirectForecaster | None = None, model_dir: str | None = None, log_dir: str | None = None
+) -> FastAPI:
+    """``log_dir`` (or env ``PREDICTION_LOG_DIR``) turns on the prediction log used for drift monitoring."""
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         if app.state.model is None:
@@ -104,6 +111,8 @@ def create_app(model: DirectForecaster | None = None, model_dir: str | None = No
 
     app = FastAPI(title="GridCast 24h demand forecaster", version="0.1.0", lifespan=lifespan)
     app.state.model = model
+    log_dir = log_dir or os.environ.get("PREDICTION_LOG_DIR")
+    app.state.logger = PredictionLogger(log_dir) if log_dir else None
     if model is not None:
         MODEL_LOADED.set(1)
 
@@ -153,6 +162,14 @@ def create_app(model: DirectForecaster | None = None, model_dir: str | None = No
         INPUT_LAST_MW.observe(req.demand[-1])
         for v in out["yhat"]:
             FORECAST_MW.observe(float(v))
+        if app.state.logger is not None:
+            try:  # monitoring must never fail a forecast
+                app.state.logger.log(
+                    end, str(m.metadata.get("model_version")), monitoring_row(history, out), out
+                )
+            except Exception:  # noqa: BLE001
+                LOG_FAILURES.inc()
+                log.exception("prediction log write failed")
         return PredictResponse(
             origin=end.to_pydatetime(),
             model_name=m.metadata.get("model_name", "gridcast-demand-24h"),
